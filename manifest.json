@@ -1,0 +1,15 @@
+{
+  "name": "Boss Bar",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "description": "A soulslike boss health bar pinned to the top of the screen, with segments and an optional posture bar.",
+  "author": "Jayden",
+  "action": {
+    "title": "Boss Bar",
+    "icon": "/icon.svg",
+    "popover": "/panel.html",
+    "width": 400,
+    "height": 620
+  },
+  "background_url": "/background.html"
+}

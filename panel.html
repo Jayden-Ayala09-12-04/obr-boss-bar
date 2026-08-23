@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boss Bar</title>
+<style>
+:root{ --ink:#0d0e10; --ink2:#16181b; --line:rgba(232,227,217,.14); --bone:#e2ddd2; --dim:#8d9490; }
+*{box-sizing:border-box}
+body{margin:0;padding:14px;background:#0d0e10;color:#e2ddd2;
+  font:13px/1.5 "Helvetica Neue",Inter,Arial,sans-serif}
+h2{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:#8d9490;margin:18px 0 8px;font-weight:700}
+h2:first-child{margin-top:0}
+label{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8d9490;margin:0 0 4px}
+input,select{width:100%;background:#000;border:1px solid rgba(232,227,217,.16);color:#e2ddd2;
+  padding:7px 8px;border-radius:3px;font:13px/1.4 inherit}
+input:focus,select:focus{outline:2px solid #c8102e;outline-offset:1px}
+.row{display:flex;gap:8px;margin-bottom:10px}
+.row>div{flex:1}
+button{font:11px/1 inherit;font-weight:700;letter-spacing:.06em;background:rgba(232,227,217,.07);
+  color:#e2ddd2;border:1px solid rgba(232,227,217,.16);padding:8px 10px;border-radius:3px;cursor:pointer}
+button:hover{background:rgba(200,16,46,.25);border-color:#c8102e}
+button.hot{background:#8f0d20;border-color:#c8102e;color:#fff}
+button.on{background:#1f6b57;border-color:#48c39b;color:#fff}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.btns button{flex:1;min-width:52px}
+.note{font-size:11px;color:#8d9490;margin:6px 0 0}
+hr{border:0;border-top:1px solid rgba(232,227,217,.12);margin:16px 0}
+.preview{height:10px;background:#1a1a1c;border:1px solid #000;border-radius:2px;overflow:hidden;position:relative;margin:8px 0 14px}
+.preview i{display:block;height:100%;background:#c8102e;transition:width .2s}
+.preview u{position:absolute;top:0;bottom:0;width:2px;background:#000;opacity:.85}
+.gmonly{display:none}
+</style>
+</head>
+<body>
+
+<div id="notgm" class="note">The Boss Bar is controlled by the GM.</div>
+
+<div id="gm" class="gmonly">
+
+  <div class="btns">
+    <button id="toggle" class="hot">Show bar</button>
+    <button id="clear">Clear</button>
+  </div>
+
+  <div class="preview" id="prev"><i></i></div>
+
+  <h2>Boss</h2>
+  <div class="row">
+    <div><label>Name</label><input id="name" placeholder="The Weight of Kangsong"></div>
+  </div>
+  <div class="row">
+    <div><label>Subtitle</label><input id="subtitle" placeholder="Mandated Executioner of the Vermillion Sun"></div>
+  </div>
+
+  <h2>Health</h2>
+  <div class="row">
+    <div><label>Current</label><input id="hp" type="number" value="5880"></div>
+    <div><label>Max</label><input id="maxHp" type="number" value="5880"></div>
+    <div><label>Segments</label><input id="segments" type="number" value="3" min="1" max="12"></div>
+  </div>
+  <div class="btns">
+    <button data-d="10">-10</button><button data-d="25">-25</button>
+    <button data-d="50">-50</button><button data-d="100">-100</button>
+    <button data-d="200">-200</button>
+  </div>
+  <div class="row">
+    <div><label>Apply an amount</label><input id="amt" type="number" placeholder="damage"></div>
+    <div style="flex:0 0 74px;display:flex;align-items:flex-end"><button id="dmg" style="width:100%">Damage</button></div>
+    <div style="flex:0 0 62px;display:flex;align-items:flex-end"><button id="heal" style="width:100%">Heal</button></div>
+  </div>
+  <div class="btns">
+    <button id="seal">Break a seal</button>
+    <button id="full">Refill</button>
+  </div>
+
+  <hr>
+
+  <h2>Second bar</h2>
+  <div class="btns"><button id="ptoggle">Posture bar off</button></div>
+  <div class="row">
+    <div><label>Label</label><input id="postureLabel" placeholder="Burden"></div>
+  </div>
+  <div class="row">
+    <div><label>Current</label><input id="posture" type="number" value="0"></div>
+    <div><label>Max</label><input id="maxPosture" type="number" value="30"></div>
+  </div>
+  <div class="btns">
+    <button data-p="1">+1</button><button data-p="3">+3</button>
+    <button data-p="5">+5</button><button data-p="8">+8</button>
+    <button data-p="-5">-5</button><button data-p="-10">-10</button>
+  </div>
+
+  <hr>
+
+  <h2>Colours</h2>
+  <div class="row">
+    <div><label>Health</label><input id="color" type="color" value="#c8102e" style="height:34px;padding:2px"></div>
+    <div><label>Second bar</label><input id="postureColor" type="color" value="#e0a13c" style="height:34px;padding:2px"></div>
+  </div>
+
+  <h2>Presets</h2>
+  <div class="btns">
+    <button id="pk">Kangsong</button>
+    <button id="ps">Solomon</button>
+  </div>
+  <p class="note">Presets fill the fields. Nothing is sent to the players until you press Show bar.</p>
+</div>
+
+<script type="module">
+import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.1.0";
+
+const ID = "rodeo.bossbar";
+const KEY = ID + "/state";
+const $ = s => document.querySelector(s);
+
+let S = {
+  visible:false, name:"", subtitle:"",
+  hp:5880, maxHp:5880, segments:3,
+  showPosture:false, postureLabel:"Burden", posture:0, maxPosture:30,
+  color:"#c8102e", postureColor:"#e0a13c"
+};
+
+const FIELDS = ["name","subtitle","hp","maxHp","segments","postureLabel","posture","maxPosture","color","postureColor"];
+const NUM = new Set(["hp","maxHp","segments","posture","maxPosture"]);
+
+function readForm(){
+  for (const f of FIELDS){
+    const el = $("#"+f); if(!el) continue;
+    S[f] = NUM.has(f) ? (parseInt(el.value,10) || 0) : el.value;
+  }
+}
+function writeForm(){
+  for (const f of FIELDS){ const el = $("#"+f); if(el) el.value = S[f]; }
+  $("#toggle").textContent = S.visible ? "Hide bar" : "Show bar";
+  $("#toggle").className = S.visible ? "on" : "hot";
+  $("#ptoggle").textContent = S.showPosture ? "Posture bar on" : "Posture bar off";
+  $("#ptoggle").className = S.showPosture ? "on" : "";
+  const p = $("#prev"), pct = S.maxHp>0 ? Math.max(0,Math.min(1,S.hp/S.maxHp)) : 0;
+  p.querySelector("i").style.width = (pct*100)+"%";
+  p.querySelector("i").style.background = S.color;
+  [...p.querySelectorAll("u")].forEach(n=>n.remove());
+  const segs = Math.max(1, Math.min(12, S.segments||1));
+  for(let i=1;i<segs;i++){ const u=document.createElement("u"); u.style.left=(i/segs*100)+"%"; p.appendChild(u); }
+}
+async function push(){
+  await OBR.scene.setMetadata({ [KEY]: { ...S } });
+}
+async function sync(){ readForm(); writeForm(); await push(); }
+
+function bind(){
+  FIELDS.forEach(f => { const el=$("#"+f); if(el) el.addEventListener("input", sync); });
+
+  $("#toggle").onclick = async () => { readForm(); S.visible = !S.visible; writeForm(); await push(); };
+  $("#ptoggle").onclick = async () => { readForm(); S.showPosture = !S.showPosture; writeForm(); await push(); };
+  $("#clear").onclick = async () => {
+    S = { ...S, visible:false, name:"", subtitle:"", showPosture:false, posture:0 };
+    writeForm(); await push();
+  };
+
+  document.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => {
+    readForm(); S.hp = Math.max(0, S.hp - parseInt(b.dataset.d,10)); writeForm(); await push();
+  });
+  document.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => {
+    readForm();
+    S.posture = Math.max(0, Math.min(S.maxPosture, S.posture + parseInt(b.dataset.p,10)));
+    writeForm(); await push();
+  });
+
+  $("#dmg").onclick = async () => {
+    readForm(); const v = parseInt($("#amt").value,10)||0;
+    S.hp = Math.max(0, S.hp - v); $("#amt").value=""; writeForm(); await push();
+  };
+  $("#heal").onclick = async () => {
+    readForm(); const v = parseInt($("#amt").value,10)||0;
+    S.hp = Math.min(S.maxHp, S.hp + v); $("#amt").value=""; writeForm(); await push();
+  };
+  $("#full").onclick = async () => { readForm(); S.hp = S.maxHp; S.posture = 0; writeForm(); await push(); };
+
+  $("#seal").onclick = async () => {
+    readForm();
+    const segs = Math.max(1, S.segments||1);
+    const step = S.maxHp / segs;
+    const next = Math.max(0, Math.ceil(S.hp / step - 1) * step);
+    S.hp = Math.round(next); S.posture = 0;
+    writeForm(); await push();
+  };
+
+  $("#pk").onclick = () => {
+    S = { ...S, name:"The Weight of Kangsong", subtitle:"Mandated Executioner of the Vermillion Sun",
+      hp:5880, maxHp:5880, segments:3, showPosture:true, postureLabel:"Burden",
+      posture:0, maxPosture:30, color:"#c8102e", postureColor:"#e0a13c" };
+    writeForm(); push();
+  };
+  $("#ps").onclick = () => {
+    S = { ...S, name:"Solomon the Serpent", subtitle:"Mandated Executioner of the Black Jade Court",
+      hp:3900, maxHp:3900, segments:3, showPosture:true, postureLabel:"Rejection",
+      posture:0, maxPosture:28, color:"#2f8f74", postureColor:"#8b6fd6" };
+    writeForm(); push();
+  };
+}
+
+OBR.onReady(async () => {
+  const role = await OBR.player.getRole();
+  if (role !== "GM") return;
+  $("#notgm").style.display = "none";
+  $("#gm").style.display = "block";
+
+  const md = await OBR.scene.getMetadata().catch(()=>({}));
+  if (md && md[KEY]) S = { ...S, ...md[KEY] };
+  writeForm();
+  bind();
+});
+</script>
+</body>
+</html>

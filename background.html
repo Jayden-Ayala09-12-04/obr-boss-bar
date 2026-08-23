@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Boss Bar renderer</title></head>
+<body>
+<script type="module">
+import OBR, { buildShape, buildText } from "https://esm.sh/@owlbear-rodeo/sdk@3.1.0";
+
+/* ------------------------------------------------------------------
+   Boss Bar renderer.
+   Runs in every client. Reads shared state from scene metadata and
+   draws LOCAL items (per client, never synced) that are repositioned
+   each frame so they appear pinned to the top of that person's screen.
+------------------------------------------------------------------ */
+
+const ID  = "rodeo.bossbar";
+const KEY = ID + "/state";
+const TAG = ID + "/item";
+
+/* --- layout, in screen pixels --- */
+const L = {
+  barWidth   : 0.52,   // fraction of viewport width
+  minWidth   : 420,
+  maxWidth   : 900,
+  top        : 34,     // px from the top of the screen
+  height     : 12,     // main bar thickness
+  postureGap : 8,
+  postureH   : 8,
+  nameGap    : 8,
+  nameSize   : 15,
+  chipSpeed  : 0.55    // how fast the trailing damage chip drains, per second
+};
+
+const DEFAULT = {
+  visible: false, name: "", subtitle: "",
+  hp: 100, maxHp: 100, segments: 1,
+  showPosture: false, postureLabel: "", posture: 0, maxPosture: 30,
+  color: "#c8102e", postureColor: "#e0a13c"
+};
+
+let state = { ...DEFAULT };
+let built = false;
+let originFrac = { x: 0, y: 0 };   // 0 = shapes anchor top-left, -0.5 = centred
+let chip = 1;                       // trailing fill fraction
+let lastT = performance.now();
+let lastView = { x: null, y: null, s: null, w: null, h: null };
+
+const idOf = n => `${ID}-${n}`;
+
+/* ---------- calibrate how OBR anchors a rectangle ---------- */
+async function calibrate() {
+  const probe = buildShape()
+    .id(idOf("probe")).shapeType("RECTANGLE")
+    .width(100).height(100).position({ x: 0, y: 0 })
+    .fillOpacity(0).strokeOpacity(0).layer("CONTROL")
+    .locked(true).visible(false).disableHit(true)
+    .metadata({ [TAG]: true }).build();
+  try {
+    await OBR.scene.local.addItems([probe]);
+    const b = await OBR.scene.local.getItemBounds([probe.id]);
+    originFrac = { x: (b.min.x - 0) / 100, y: (b.min.y - 0) / 100 };
+    await OBR.scene.local.deleteItems([probe.id]);
+  } catch (e) {
+    originFrac = { x: 0, y: 0 };
+  }
+}
+
+/* convert a desired top-left screen rect into the position value OBR wants */
+function anchor(worldTopLeft, w, h) {
+  return { x: worldTopLeft.x - originFrac.x * w, y: worldTopLeft.y - originFrac.y * h };
+}
+
+/* ---------- build the item set once ---------- */
+function rect(name, z, fill, fillOp, stroke, strokeW) {
+  const b = buildShape()
+    .id(idOf(name)).shapeType("RECTANGLE")
+    .width(10).height(10).position({ x: 0, y: 0 })
+    .layer("CONTROL").locked(true).disableHit(true)
+    .disableAutoZIndex(true).zIndex(z).visible(false)
+    .metadata({ [TAG]: true });
+  b.fillColor(fill).fillOpacity(fillOp);
+  b.strokeColor(stroke || "#000000").strokeOpacity(strokeW ? 1 : 0).strokeWidth(strokeW || 0);
+  return b.build();
+}
+
+async function buildAll() {
+  const items = [
+    rect("shadow",  9000, "#000000", 0.55, null, 0),
+    rect("track",   9001, "#1a1a1c", 0.92, null, 0),
+    rect("chip",    9002, "#8a8378", 0.85, null, 0),
+    rect("fill",    9003, state.color, 1, null, 0),
+    rect("frame",   9004, "#000000", 0, "#0a0a0a", 2),
+    rect("ptrack",  9005, "#141416", 0.9, null, 0),
+    rect("pfill",   9006, state.postureColor, 1, null, 0),
+    rect("pframe",  9007, "#000000", 0, "#0a0a0a", 2)
+  ];
+  for (let i = 0; i < 11; i++) items.push(rect("notch" + i, 9010, "#000000", 0.85, null, 0));
+
+  items.push(
+    buildText().id(idOf("name")).plainText("").textType("PLAIN")
+      .fontFamily("Georgia, serif").fontSize(L.nameSize).fontWeight(400)
+      .textAlign("CENTER").textAlignVertical("TOP")
+      .fillColor("#e8e3d9").strokeColor("#000000").strokeWidth(3)
+      .position({ x: 0, y: 0 }).layer("CONTROL").locked(true).disableHit(true)
+      .disableAutoZIndex(true).zIndex(9020).visible(false)
+      .metadata({ [TAG]: true }).build()
+  );
+
+  await OBR.scene.local.addItems(items);
+  built = true;
+}
+
+async function teardown() {
+  const mine = await OBR.scene.local.getItems(i => i.metadata && i.metadata[TAG]);
+  if (mine.length) await OBR.scene.local.deleteItems(mine.map(i => i.id));
+  built = false;
+}
+
+/* ---------- the frame loop ---------- */
+async function tick() {
+  const now = performance.now();
+  const dt = Math.min(0.25, (now - lastT) / 1000);
+  lastT = now;
+
+  if (!(await OBR.scene.isReady())) { built = false; return; }
+  if (!built) { await calibrate(); await buildAll(); }
+
+  const target = state.maxHp > 0 ? Math.max(0, Math.min(1, state.hp / state.maxHp)) : 0;
+  if (chip > target) chip = Math.max(target, chip - L.chipSpeed * dt);
+  else chip = target;
+
+  const [vx, vy, scale, vw, vh] = await Promise.all([
+    OBR.viewport.getPosition().then(p => p.x),
+    OBR.viewport.getPosition().then(p => p.y),
+    OBR.viewport.getScale(),
+    OBR.viewport.getWidth(),
+    OBR.viewport.getHeight()
+  ]);
+
+  const moved = vx !== lastView.x || vy !== lastView.y || scale !== lastView.s ||
+                vw !== lastView.w || vh !== lastView.h;
+  lastView = { x: vx, y: vy, s: scale, w: vw, h: vh };
+  const animating = chip !== target;
+  if (!moved && !animating && !state._dirty) return;
+  state._dirty = false;
+
+  const barW = Math.max(L.minWidth, Math.min(L.maxWidth, vw * L.barWidth));
+  const left = (vw - barW) / 2;
+  const u = 1 / scale;                            // one screen px in world units
+  const W = p => p * u;
+
+  const origin = await OBR.viewport.inverseTransformPoint({ x: left, y: L.top });
+  const on = state.visible;
+
+  const put = (draft, sxOff, syOff, wPx, hPx) => {
+    const w = W(wPx), h = W(hPx);
+    const tl = { x: origin.x + W(sxOff), y: origin.y + W(syOff) };
+    const p = anchor(tl, w, h);
+    draft.position = p; draft.width = w; draft.height = h; draft.scale = { x: 1, y: 1 };
+  };
+
+  const segs = Math.max(1, Math.min(12, state.segments | 0 || 1));
+  const pTop = L.height + L.postureGap;
+
+  await OBR.scene.local.updateItems(
+    i => i.metadata && i.metadata[TAG],
+    drafts => {
+      for (const d of drafts) {
+        const key = d.id.replace(ID + "-", "");
+
+        if (key === "shadow")      { d.visible = on; put(d, -4, -4, barW + 8, L.height + 8); }
+        else if (key === "track")  { d.visible = on; put(d, 0, 0, barW, L.height); }
+        else if (key === "chip")   { d.visible = on && chip > 0; put(d, 0, 0, barW * chip, L.height); }
+        else if (key === "fill")   { d.visible = on && target > 0; put(d, 0, 0, barW * target, L.height); d.style && (d.style.fillColor = state.color); }
+        else if (key === "frame")  { d.visible = on; put(d, 0, 0, barW, L.height); }
+        else if (key === "ptrack") { d.visible = on && state.showPosture; put(d, 0, pTop, barW, L.postureH); }
+        else if (key === "pfill")  {
+          const pt = state.maxPosture > 0 ? Math.max(0, Math.min(1, state.posture / state.maxPosture)) : 0;
+          d.visible = on && state.showPosture && pt > 0;
+          put(d, 0, pTop, barW * pt, L.postureH);
+          d.style && (d.style.fillColor = state.postureColor);
+        }
+        else if (key === "pframe") { d.visible = on && state.showPosture; put(d, 0, pTop, barW, L.postureH); }
+        else if (key.startsWith("notch")) {
+          const n = parseInt(key.slice(5), 10) + 1;
+          const show = on && n < segs;
+          d.visible = show;
+          if (show) put(d, (barW / segs) * n - 1, 0, 2, L.height);
+        }
+        else if (key === "name") {
+          d.visible = on && !!state.name;
+          const y = L.height + (state.showPosture ? L.postureGap + L.postureH : 0) + L.nameGap;
+          const w = W(barW), h = W(40);
+          const tl = { x: origin.x, y: origin.y + W(y) };
+          d.position = anchor(tl, w, h);
+          d.scale = { x: u, y: u };
+          if (d.text) {
+            d.text.plainText = state.subtitle ? state.name + "\n" + state.subtitle : state.name;
+            d.text.width = barW;
+            d.text.style && (d.text.style.textAlign = "CENTER");
+          }
+        }
+      }
+    },
+    true
+  );
+}
+
+/* ---------- wiring ---------- */
+OBR.onReady(async () => {
+  const md = await OBR.scene.getMetadata().catch(() => ({}));
+  if (md && md[KEY]) state = { ...DEFAULT, ...md[KEY], _dirty: true };
+
+  OBR.scene.onMetadataChange(m => {
+    state = { ...DEFAULT, ...(m[KEY] || {}), _dirty: true };
+    if (state.hp / (state.maxHp || 1) > chip) chip = state.hp / (state.maxHp || 1);
+  });
+
+  OBR.scene.onReadyChange(async ready => { if (!ready) { built = false; } });
+
+  let busy = false;
+  setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try { await tick(); } catch (e) { /* scene not ready, ignore */ }
+    busy = false;
+  }, 60);
+});
+</script>
+</body>
+</html>
